@@ -84,3 +84,17 @@ pub fn hash_dir(dir: &Path) -> anyhow::Result<(String, u64)> {
     }
     Ok((format!("sha256:{:x}", hasher.finalize()), files.len() as u64))
 }
+
+/// True when an artifact holds nothing but whitespace: a blank file, or a
+/// directory with no non-blank file in it. One blank file among others is
+/// fine (an empty stderr log is real evidence). So is an empty JSON array,
+/// which states that zero rows came back.
+pub fn is_blank(path: &Path) -> anyhow::Result<bool> {
+    let files = if path.is_dir() { collect_files_sorted(path)? } else { vec![path.to_path_buf()] };
+    for f in &files {
+        if !read_bytes(f)?.iter().all(u8::is_ascii_whitespace) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}

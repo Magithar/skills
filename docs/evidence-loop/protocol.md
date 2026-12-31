@@ -24,15 +24,16 @@ window the protocol allows it.
 - **Evidence invariant** — verification precedes recording, review precedes
   closure. See `state-machine.md`.
 - **Mechanism invariant** — an experiment whose mechanism never ran
-  (`UNEXERCISED`) can never be recorded as having refuted its hypothesis.
-  A degenerate experiment is not evidence against anything.
+  (`UNEXERCISED`) can never be recorded as having supported or refuted its
+  hypothesis. Its status is `UNTESTED`, with no override.
 - **Transition invariant** — states cannot be skipped; illegal transitions
   are rejected with the actual next legal command.
 - **Historical evidence invariant** — a committed raw artifact is fixed. A
   changed artifact is new evidence, not a silent edit to old evidence.
 - **Hypothesis gate invariant** — no experiment can justify a new hypothesis
   until its raw evidence is verified, its result reviewed, its artifact
-  committed, and its closure reviewed.
+  committed, and its closure reviewed. `gate` rechecks the recorded content,
+  not just the state, and `new` is refused while any experiment is open.
 - **Agent transition invariant** — one agent invocation performs at most one
   state transition. An agent cannot autonomously walk the entire lifecycle
   in a single turn.

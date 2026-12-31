@@ -14,6 +14,8 @@ pub enum State {
     ClosureRecorded,
     ClosureReviewed,
     HypothesisGate,
+    /// Set aside before reaching the gate. Terminal, and never a conclusion.
+    Abandoned,
 }
 
 impl State {
@@ -27,7 +29,13 @@ impl State {
             State::ClosureRecorded => "CLOSURE_RECORDED",
             State::ClosureReviewed => "CLOSURE_REVIEWED",
             State::HypothesisGate => "HYPOTHESIS_GATE",
+            State::Abandoned => "ABANDONED",
         }
+    }
+
+    /// Whether the experiment still has work outstanding.
+    pub fn is_open(&self) -> bool {
+        !matches!(self, State::HypothesisGate | State::Abandoned)
     }
 }
 
@@ -93,7 +101,7 @@ impl Command {
     pub fn required_facts(&self) -> &'static [&'static str] {
         match self {
             Command::Verify => &[
-                "artifact exists at the given path",
+                "artifact exists at the given path and is not empty",
                 "baseline commit identified",
                 "structure (components/rows) computed",
                 "content hash recorded",
@@ -102,7 +110,7 @@ impl Command {
                 "raw artifact verified",
                 "classification is one of CONCLUSIVE, INCONCLUSIVE, DEGENERATE",
                 "mechanism is EXERCISED or UNEXERCISED",
-                "hypothesis_status is SUPPORTED, REFUTED, or UNTESTED",
+                "hypothesis_status is SUPPORTED, REFUTED, or UNTESTED (only UNTESTED if the mechanism is UNEXERCISED)",
             ],
             Command::ReviewResult => &[
                 "observation matches the raw artifact",
@@ -110,6 +118,7 @@ impl Command {
                 "mechanism status is correct",
                 "interpretation does not exceed the evidence",
                 "hypothesis status is justified",
+                "reviewer named, and the review declared --independent or --self",
             ],
             Command::CommitArtifact => &[
                 "result has been reviewed",
@@ -124,6 +133,7 @@ impl Command {
                 "no new evidence introduced",
                 "no unsupported inference introduced",
                 "remaining uncertainty stated explicitly",
+                "reviewer named, and the review declared --independent or --self",
             ],
             Command::Gate => &[
                 "raw verified",
@@ -137,7 +147,7 @@ impl Command {
     pub fn forbidden(&self) -> &'static [&'static str] {
         match self {
             Command::Verify => &["interpret the result", "create a new hypothesis"],
-            Command::Result => &["skip stating the mechanism status", "claim REFUTED for an UNEXERCISED mechanism"],
+            Command::Result => &["skip stating the mechanism status", "claim SUPPORTED or REFUTED for an UNEXERCISED mechanism"],
             Command::ReviewResult => &["introduce new evidence"],
             Command::CommitArtifact => &["modify historical evidence", "commit anything but the raw artifact"],
             Command::Close => &["convert a DEGENERATE/UNTESTED result into a refutation without an explicit override"],
@@ -147,8 +157,8 @@ impl Command {
     }
 }
 
-/// The command legal from a given state, if any. `HypothesisGate` is
-/// terminal for v1 — a new hypothesis is a new experiment, not a
+/// The command legal from a given state, if any. `HypothesisGate` and
+/// `Abandoned` are terminal for v1 — a new hypothesis is a new experiment, not a
 /// transition of this one.
 pub fn next_command_for(state: State) -> Option<Command> {
     match state {
@@ -159,7 +169,7 @@ pub fn next_command_for(state: State) -> Option<Command> {
         State::ArtifactCommitted => Some(Command::Close),
         State::ClosureRecorded => Some(Command::ReviewClosure),
         State::ClosureReviewed => Some(Command::Gate),
-        State::HypothesisGate => None,
+        State::HypothesisGate | State::Abandoned => None,
     }
 }
 

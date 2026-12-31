@@ -87,8 +87,16 @@ review_kind:          INDEPENDENT | SELF
 
 ## Validation rules
 
-- `mechanism: UNEXERCISED` + `hypothesis_status: REFUTED` is rejected. A
-  mechanism that never ran cannot refute anything.
+- `mechanism: UNEXERCISED` + `hypothesis_status` other than `UNTESTED` is
+  rejected, with no override. A mechanism that never ran cannot support or
+  refute anything.
+- Raw evidence must contain something: a blank file, or a directory holding
+  only blank files, is rejected. An empty JSON array is accepted, since it
+  states that zero rows came back.
+- The hypothesis, the reviewer and every free-text field of `result` and
+  `close` must not be blank. Write "none" where that is the answer.
+- `closure.status` must not contradict the result (see below).
+- `gate` checks all of this again on the stored record.
 - `classification: DEGENERATE` + `hypothesis_status` other than `UNTESTED`
   is rejected unless `result --override-flag --override-reason "..."` is
   passed explicitly at record time. The override is always a deliberate,
@@ -133,9 +141,8 @@ the subject repository is genuinely where the evidence belongs.
 ## Result → closure status
 
 `hypothesis_status` (set at `result`) and `closure.status` (set at `close`)
-are two separate fields with no automatic mapping enforced by the tool — the
-person or agent running `close` states the closure status directly, and it
-should follow from the result the same way `hypothesis_status` does:
+are two separate fields. The person or agent running `close` states the
+closure status directly, and it must follow from the result:
 
 ```text
 hypothesis_status: SUPPORTED               -> closure.status: CONFIRMED
@@ -144,18 +151,20 @@ hypothesis_status: UNTESTED (or otherwise
   inconclusive/degenerate evidence)        -> closure.status: INCONCLUSIVE
 ```
 
-`evidence-loop` does not currently reject a `close` call that contradicts
-this table — it is a convention to follow, not a validated invariant, since
-enforcing it mechanically would require the tool to interpret whether a
-`close` call's free-text `established`/`not_established` reasoning actually
-justifies the chosen status.
+`close` rejects anything else, with one exception: `INCONCLUSIVE` is always
+allowed, because closing on less than the result claimed is caution, not a
+contradiction. A result classified `INCONCLUSIVE` can only close
+`INCONCLUSIVE`, whatever its `hypothesis_status`. Whether the free-text
+reasoning justifies the status is still for the reviewer to judge.
 
 ## Review independence
 
 `review_kind` on a reviewed `result` or `closure` distinguishes an
-independent review (`INDEPENDENT`, the default) from a self-review
-(`SELF`, set only when `review-result`/`review-closure` is run with
-`--self`). Self-review does not block the transition — the loop keeps
+independent review (`INDEPENDENT`, from `--independent`) from a self-review
+(`SELF`, from `--self`). `review-result` and `review-closure` require one of
+the two; there is no default. `INDEPENDENT` is what the caller claimed.
+`evidence-loop` cannot check it, so the board and the gate label it
+"claimed". Self-review does not block the transition — the loop keeps
 moving — but the distinction must stay visible: `BOARD.md` renders a
 `### Reviewed By` line under `## Result`/`## Closure` stating which kind of
 review happened, and `evidence-loop gate`'s text and `--json` output both
@@ -214,7 +223,7 @@ UNTESTED
 
 ### Reviewed By
 
-INDEPENDENT -- reviewer@example.com
+INDEPENDENT (claimed, not checked by evidence-loop) -- reviewer@example.com
 
 ## Closure
 

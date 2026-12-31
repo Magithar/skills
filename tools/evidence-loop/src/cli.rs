@@ -1,4 +1,14 @@
-use clap::{Parser, Subcommand};
+use crate::experiment::{Classification, ClosureStatus, HypothesisStatus, Mechanism, ReviewKind};
+use clap::{Args, Parser, Subcommand};
+
+/// Every free-text field is a claim someone has to stand behind; an empty
+/// string satisfies "required" for clap but says nothing.
+fn non_blank(s: &str) -> Result<String, String> {
+    if s.trim().is_empty() {
+        return Err("must not be blank".into());
+    }
+    Ok(s.to_string())
+}
 
 #[derive(Parser)]
 #[command(name = "evidence-loop", version, about = "Deterministic evidence bookkeeping and closure enforcement.")]
@@ -13,8 +23,20 @@ pub enum Commands {
     Init,
 
     /// Register a new experiment and its hypothesis.
+    ///
+    /// Refused while another experiment is still open: finish it, or set it
+    /// aside with `abandon`.
     New {
+        #[arg(value_parser = non_blank)]
         hypothesis: String,
+    },
+
+    /// Set an unfinished experiment aside, with a reason. It never reaches
+    /// the hypothesis gate, and stays on record as abandoned.
+    Abandon {
+        experiment: String,
+        #[arg(long, value_parser = non_blank)]
+        reason: String,
     },
 
     /// Show the current experiment and its state.
@@ -43,15 +65,15 @@ pub enum Commands {
     /// Record a result from verified raw evidence.
     Result {
         experiment: String,
-        #[arg(long)]
-        classification: String,
-        #[arg(long)]
-        mechanism: String,
-        #[arg(long = "hypothesis-status")]
-        hypothesis_status: String,
-        #[arg(long)]
+        #[arg(long, value_enum, ignore_case = true)]
+        classification: Classification,
+        #[arg(long, value_enum, ignore_case = true)]
+        mechanism: Mechanism,
+        #[arg(long = "hypothesis-status", value_enum, ignore_case = true)]
+        hypothesis_status: HypothesisStatus,
+        #[arg(long, value_parser = non_blank)]
         observation: String,
-        #[arg(long)]
+        #[arg(long, value_parser = non_blank)]
         interpretation: String,
         /// Explicitly override the DEGENERATE-implies-UNTESTED rule.
         #[arg(long)]
@@ -63,14 +85,10 @@ pub enum Commands {
     /// Record that a result has been reviewed.
     ReviewResult {
         experiment: String,
-        #[arg(long)]
+        #[arg(long, value_parser = non_blank)]
         reviewer: String,
-        /// No independent reviewer was available; the recorder reviewed their
-        /// own work. Does not block the transition -- it keeps that
-        /// limitation visible instead of indistinguishable from a real
-        /// independent review.
-        #[arg(long = "self")]
-        self_reviewed: bool,
+        #[command(flatten)]
+        kind: ReviewKindArgs,
         #[arg(long)]
         notes: Option<String>,
     },
@@ -88,27 +106,23 @@ pub enum Commands {
     /// Record experiment closure.
     Close {
         experiment: String,
-        #[arg(long)]
-        status: String,
-        #[arg(long)]
+        #[arg(long, value_enum, ignore_case = true)]
+        status: ClosureStatus,
+        #[arg(long, value_parser = non_blank)]
         established: String,
-        #[arg(long, name = "not-established")]
+        #[arg(long, name = "not-established", value_parser = non_blank)]
         not_established: String,
-        #[arg(long)]
+        #[arg(long, value_parser = non_blank)]
         remaining_questions: String,
     },
 
     /// Record that closure has been reviewed.
     ReviewClosure {
         experiment: String,
-        #[arg(long)]
+        #[arg(long, value_parser = non_blank)]
         reviewer: String,
-        /// No independent reviewer was available; the recorder reviewed their
-        /// own work. Does not block the transition -- it keeps that
-        /// limitation visible instead of indistinguishable from a real
-        /// independent review.
-        #[arg(long = "self")]
-        self_reviewed: bool,
+        #[command(flatten)]
+        kind: ReviewKindArgs,
         #[arg(long)]
         notes: Option<String>,
     },
@@ -119,4 +133,29 @@ pub enum Commands {
         #[arg(long)]
         json: bool,
     },
+}
+
+/// There is no default: whoever records a review has to say which kind it
+/// was, so an unstated one can never pass as independent.
+#[derive(Args)]
+#[group(required = true, multiple = false)]
+pub struct ReviewKindArgs {
+    /// Someone other than the recorder did this review. Recorded as a
+    /// claim: evidence-loop cannot check it.
+    #[arg(long)]
+    pub independent: bool,
+    /// The recorder reviewed their own work. Does not block the
+    /// transition, but stays visible as a self-review.
+    #[arg(long = "self")]
+    pub self_reviewed: bool,
+}
+
+impl ReviewKindArgs {
+    pub fn kind(&self) -> ReviewKind {
+        if self.self_reviewed {
+            ReviewKind::SelfReviewed
+        } else {
+            ReviewKind::Independent
+        }
+    }
 }

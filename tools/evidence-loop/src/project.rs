@@ -90,6 +90,24 @@ impl Project {
         ExperimentRecord::load(&path)
     }
 
+    /// Every experiment with work outstanding, in id order.
+    pub fn open_experiments(&self) -> anyhow::Result<Vec<ExperimentRecord>> {
+        let mut open = Vec::new();
+        if self.experiments_dir().exists() {
+            for entry in fs::read_dir(self.experiments_dir())? {
+                let path = entry?.path();
+                if path.extension().is_some_and(|e| e == "yml") {
+                    let record = ExperimentRecord::load(&path)?;
+                    if record.state.is_open() {
+                        open.push(record);
+                    }
+                }
+            }
+        }
+        open.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(open)
+    }
+
     pub fn save_experiment(&self, record: &ExperimentRecord) -> anyhow::Result<()> {
         record.save(&self.experiment_path(&record.id))
     }

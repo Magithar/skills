@@ -5,7 +5,20 @@ separately.
 
 ## Unreleased
 
+### Fixed
+- **`evidence-loop` let an empty experiment through its own gate.** A 0-byte artifact, a mechanism
+  that never ran recorded as `SUPPORTED`, blank text, an unnamed reviewer and a closure contradicting
+  the result were all accepted. Each is now refused when recorded, and `gate` rechecks the stored
+  record, so experiments recorded by 0.1.0 are held to the same rules.
+- **`evidence-loop` guidance pointed at things that did not work.** The override error named a flag
+  that does not exist. `--help` and errors now list the valid values, and `next` prints a full
+  command (`command_line` in `--json`).
+
 ### Changed
+- **Breaking: `evidence-loop review-result` and `review-closure` require `--independent` or `--self`.**
+  Leaving out `--self` used to record an independent review. Independence is now shown as claimed.
+- **Breaking: `evidence-loop new` is refused while another experiment is open.** The new
+  `abandon <id> --reason "<why>"` sets one aside, on the record and without a conclusion.
 - **`skill-land` moved to [Magithar/skill-land](https://github.com/Magithar/skill-land)**, with full history.
   `tools/skill-land/`, its CI job and `publish-skill-land.yml` are gone from this repo. Releases up
   to 1.7.0 stay here as `skill-land-v*` tags; new releases are tagged `v*` there. It is an npm CLI,

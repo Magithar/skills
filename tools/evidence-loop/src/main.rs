@@ -12,7 +12,6 @@ use cli::{Cli, Commands};
 use experiment::{ArtifactInfo, Classification, ClosureInfo, ClosureStatus, ExperimentRecord, HypothesisStatus, Mechanism, RawInfo, ResultInfo, ReviewKind};
 use project::Project;
 use state::{check_transition, next_command_for, Command as StepCommand};
-use std::str::FromStr;
 
 fn main() {
     let cli = Cli::parse();
@@ -26,6 +25,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
     match cli.command {
         Commands::Init => cmd_init(),
         Commands::New { hypothesis } => cmd_new(hypothesis),
+        Commands::Abandon { experiment, reason } => cmd_abandon(experiment, reason),
         Commands::Status { json } => cmd_status(json),
         Commands::Next { json, experiment } => cmd_next(json, experiment),
         Commands::Verify { experiment, path, baseline } => cmd_verify(experiment, path, baseline),
@@ -48,8 +48,8 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             override_flag,
             override_reason,
         ),
-        Commands::ReviewResult { experiment, reviewer, self_reviewed, notes } => {
-            cmd_review_result(experiment, reviewer, self_reviewed, notes)
+        Commands::ReviewResult { experiment, reviewer, kind, notes } => {
+            cmd_review_result(experiment, reviewer, kind.kind(), notes)
         }
         Commands::CommitArtifact { experiment, local } => cmd_commit_artifact(experiment, local),
         Commands::Close {
@@ -59,8 +59,8 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             not_established,
             remaining_questions,
         } => cmd_close(experiment, status, established, not_established, remaining_questions),
-        Commands::ReviewClosure { experiment, reviewer, self_reviewed, notes } => {
-            cmd_review_closure(experiment, reviewer, self_reviewed, notes)
+        Commands::ReviewClosure { experiment, reviewer, kind, notes } => {
+            cmd_review_closure(experiment, reviewer, kind.kind(), notes)
         }
         Commands::Gate { experiment, json } => cmd_gate(experiment, json),
     }
@@ -75,6 +75,15 @@ fn cmd_init() -> anyhow::Result<()> {
 
 fn cmd_new(hypothesis: String) -> anyhow::Result<()> {
     let project = Project::discover(&std::env::current_dir()?)?;
+    let open = project.open_experiments()?;
+    if !open.is_empty() {
+        let list: Vec<String> = open.iter().map(|r| format!("  {} ({}): {}", r.id, r.state, r.hypothesis)).collect();
+        let id = &open[0].id;
+        anyhow::bail!(
+            "cannot start a new experiment while another is open:\n{}\n\nto continue it:  evidence-loop next {id}\nto set it aside: evidence-loop abandon {id} --reason \"<why>\"",
+            list.join("\n")
+        );
+    }
     let id = project.next_experiment_id()?;
     let record = ExperimentRecord::new(id.clone(), hypothesis);
     project.save_experiment(&record)?;
@@ -82,6 +91,48 @@ fn cmd_new(hypothesis: String) -> anyhow::Result<()> {
     board::write_board(&project, &record)?;
     println!("{id} created, state {}", record.state);
     Ok(())
+}
+
+fn cmd_abandon(experiment: String, reason: String) -> anyhow::Result<()> {
+    let project = Project::discover(&std::env::current_dir()?)?;
+    let mut record = project.load_experiment(&experiment)?;
+    if !record.state.is_open() {
+        anyhow::bail!("{} is already finished (state {}); there is nothing to abandon", record.id, record.state);
+    }
+    record.abandon(reason);
+    project.save_experiment(&record)?;
+    // Setting aside an older experiment must not take the board away from
+    // the current one.
+    if project.current_experiment_id().as_deref() == Some(record.id.as_str()) {
+        board::write_board(&project, &record)?;
+    }
+    println!("{} abandoned -> state {}", record.id, record.state);
+    Ok(())
+}
+
+/// The next command as it would be typed, with the experiment filled in and
+/// a `<placeholder>` for each thing only the caller can supply.
+fn command_line(record: &ExperimentRecord, command: StepCommand) -> String {
+    let args = match command {
+        StepCommand::Verify => " <path-to-raw-evidence>".to_string(),
+        StepCommand::Result => " --classification <CONCLUSIVE|INCONCLUSIVE|DEGENERATE> --mechanism <EXERCISED|UNEXERCISED> --hypothesis-status <SUPPORTED|REFUTED|UNTESTED> --observation \"<what the evidence shows>\" --interpretation \"<what it means>\"".to_string(),
+        StepCommand::ReviewResult | StepCommand::ReviewClosure => {
+            " --reviewer \"<name>\" <--independent|--self>".to_string()
+        }
+        StepCommand::Close => {
+            let statuses = record.result.as_ref().map(validation::allowed_closures).unwrap_or(&[]);
+            let statuses: Vec<&str> = statuses.iter().map(|s| s.as_str()).collect();
+            let status = match statuses.as_slice() {
+                [only] => only.to_string(),
+                many => format!("<{}>", many.join("|")),
+            };
+            format!(
+                " --status {status} --established \"<what is now known>\" --not-established \"<what is not>\" --remaining-questions \"<what is left to ask>\""
+            )
+        }
+        StepCommand::CommitArtifact | StepCommand::Gate => String::new(),
+    };
+    format!("evidence-loop {} {}{args}", command.name(), record.id)
 }
 
 fn resolve_experiment(project: &Project, explicit: Option<String>) -> anyhow::Result<String> {
@@ -125,6 +176,7 @@ fn cmd_next(json: bool, explicit: Option<String>) -> anyhow::Result<()> {
             "experiment": record.id,
             "state": record.state.as_str(),
             "next_command": next.map(|c| c.name()),
+            "command_line": next.map(|c| command_line(&record, c)),
             "allowed": next.is_some(),
             "required_facts": next.map(|c| c.required_facts()).unwrap_or(&[]),
             "forbidden": next.map(|c| c.forbidden()).unwrap_or(&[]),
@@ -137,7 +189,7 @@ fn cmd_next(json: bool, explicit: Option<String>) -> anyhow::Result<()> {
     println!("STATE\n{}\n", record.state);
     match next {
         Some(c) => {
-            println!("NEXT ACTION\n{} {}\n", c.name(), record.id);
+            println!("NEXT ACTION\n{}\n", command_line(&record, c));
             println!("REQUIRED");
             for f in c.required_facts() {
                 println!("- {f}");
@@ -147,7 +199,7 @@ fn cmd_next(json: bool, explicit: Option<String>) -> anyhow::Result<()> {
                 println!("- {f}");
             }
         }
-        None => println!("NEXT ACTION\nnone — experiment is at HYPOTHESIS_GATE; propose a new hypothesis with `evidence-loop new`"),
+        None => println!("NEXT ACTION\nnone — experiment is at {}; propose a new hypothesis with `evidence-loop new`", record.state),
     }
     Ok(())
 }
@@ -161,11 +213,11 @@ fn cmd_verify(experiment: String, path: String, baseline: Option<String>) -> any
     if !full_path.exists() {
         anyhow::bail!("artifact not found: {}", full_path.display());
     }
+    if evidence::is_blank(&full_path)? {
+        anyhow::bail!("artifact is empty: {}; nothing in it can be evidence", full_path.display());
+    }
     let (hash, components, rows, terminus) = if full_path.is_dir() {
         let (hash, file_count) = evidence::hash_dir(&full_path)?;
-        if file_count == 0 {
-            anyhow::bail!("no files found under {}", full_path.display());
-        }
         (hash, file_count, 0, "bundle".to_string())
     } else {
         let bytes = evidence::read_bytes(&full_path)?;
@@ -206,9 +258,9 @@ fn cmd_verify(experiment: String, path: String, baseline: Option<String>) -> any
 #[allow(clippy::too_many_arguments)]
 fn cmd_result(
     experiment: String,
-    classification: String,
-    mechanism: String,
-    hypothesis_status: String,
+    classification: Classification,
+    mechanism: Mechanism,
+    hypothesis_status: HypothesisStatus,
     observation: String,
     interpretation: String,
     override_flag: bool,
@@ -218,9 +270,6 @@ fn cmd_result(
     let mut record = project.load_experiment(&experiment)?;
     check_transition(&record.id, record.state, StepCommand::Result)?;
 
-    let classification = Classification::from_str(&classification)?;
-    let mechanism = Mechanism::from_str(&mechanism)?;
-    let hypothesis_status = HypothesisStatus::from_str(&hypothesis_status)?;
 
     validation::validate_result(classification, mechanism, hypothesis_status, override_flag, &override_reason)?;
 
@@ -245,7 +294,7 @@ fn cmd_result(
     Ok(())
 }
 
-fn cmd_review_result(experiment: String, reviewer: String, self_reviewed: bool, notes: Option<String>) -> anyhow::Result<()> {
+fn cmd_review_result(experiment: String, reviewer: String, kind: ReviewKind, notes: Option<String>) -> anyhow::Result<()> {
     let project = Project::discover(&std::env::current_dir()?)?;
     let mut record = project.load_experiment(&experiment)?;
     check_transition(&record.id, record.state, StepCommand::ReviewResult)?;
@@ -256,7 +305,7 @@ fn cmd_review_result(experiment: String, reviewer: String, self_reviewed: bool, 
         .ok_or_else(|| anyhow::anyhow!("no result recorded for {}", record.id))?;
     result.reviewed_at = Some(chrono::Utc::now());
     result.reviewer = Some(reviewer);
-    result.review_kind = Some(if self_reviewed { ReviewKind::SelfReviewed } else { ReviewKind::Independent });
+    result.review_kind = Some(kind);
     result.review_notes = notes;
     record.record_transition(StepCommand::ReviewResult);
     project.save_experiment(&record)?;
@@ -316,7 +365,7 @@ fn cmd_commit_artifact(experiment: String, local: bool) -> anyhow::Result<()> {
 
 fn cmd_close(
     experiment: String,
-    status: String,
+    status: ClosureStatus,
     established: String,
     not_established: String,
     remaining_questions: String,
@@ -325,7 +374,12 @@ fn cmd_close(
     let mut record = project.load_experiment(&experiment)?;
     check_transition(&record.id, record.state, StepCommand::Close)?;
 
-    let status = ClosureStatus::from_str(&status)?;
+    let result = record
+        .result
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("no result recorded for {}", record.id))?;
+    validation::validate_closure(result, status)?;
+
     record.closure = Some(ClosureInfo {
         status,
         established,
@@ -344,7 +398,7 @@ fn cmd_close(
     Ok(())
 }
 
-fn cmd_review_closure(experiment: String, reviewer: String, self_reviewed: bool, notes: Option<String>) -> anyhow::Result<()> {
+fn cmd_review_closure(experiment: String, reviewer: String, kind: ReviewKind, notes: Option<String>) -> anyhow::Result<()> {
     let project = Project::discover(&std::env::current_dir()?)?;
     let mut record = project.load_experiment(&experiment)?;
     check_transition(&record.id, record.state, StepCommand::ReviewClosure)?;
@@ -355,7 +409,7 @@ fn cmd_review_closure(experiment: String, reviewer: String, self_reviewed: bool,
         .ok_or_else(|| anyhow::anyhow!("no closure recorded for {}", record.id))?;
     closure.reviewed_at = Some(chrono::Utc::now());
     closure.reviewer = Some(reviewer);
-    closure.review_kind = Some(if self_reviewed { ReviewKind::SelfReviewed } else { ReviewKind::Independent });
+    closure.review_kind = Some(kind);
     closure.review_notes = notes;
     record.record_transition(StepCommand::ReviewClosure);
     project.save_experiment(&record)?;
@@ -368,6 +422,22 @@ fn cmd_gate(experiment: String, json: bool) -> anyhow::Result<()> {
     let project = Project::discover(&std::env::current_dir()?)?;
     let mut record = project.load_experiment(&experiment)?;
     check_transition(&record.id, record.state, StepCommand::Gate)?;
+
+    let mut problems = validation::gate_problems(&record);
+    if let Some(raw) = &record.raw {
+        let path = project.root.join(&raw.path);
+        if path.exists() && evidence::is_blank(&path)? {
+            problems.push(format!("raw artifact is empty: {}", raw.path));
+        }
+    }
+    if !problems.is_empty() {
+        anyhow::bail!(
+            "gate stays closed for {}:\n- {}\n\nrecorded steps cannot be rewritten; set it aside with `evidence-loop abandon {} --reason \"<why>\"` and run a new experiment",
+            record.id,
+            problems.join("\n- "),
+            record.id
+        );
+    }
 
     record.record_transition(StepCommand::Gate);
     project.save_experiment(&record)?;
@@ -391,16 +461,11 @@ fn cmd_gate(experiment: String, json: bool) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let review_label = |kind: Option<ReviewKind>| match kind {
-        Some(ReviewKind::SelfReviewed) => " (SELF-REVIEWED, no independent reviewer available)",
-        _ => "",
-    };
-
     println!("HYPOTHESIS GATE\n");
     println!("Raw artifact verified: YES");
-    println!("Result reviewed:       YES{}", review_label(result_review_kind));
+    println!("Result reviewed:       YES -- {}", ReviewKind::describe(result_review_kind));
     println!("Artifact committed:    YES");
-    println!("Closure reviewed:      YES{}", review_label(closure_review_kind));
+    println!("Closure reviewed:      YES -- {}", ReviewKind::describe(closure_review_kind));
     if let Some(r) = &record.result {
         println!("\nClassification: {}", r.classification);
         println!("Mechanism exercised: {}", if matches!(r.mechanism, Mechanism::Exercised) { "YES" } else { "NO" });
