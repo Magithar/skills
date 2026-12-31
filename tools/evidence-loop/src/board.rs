@@ -1,6 +1,6 @@
 use crate::experiment::{ExperimentRecord, ReviewKind};
 use crate::project::Project;
-use crate::state::{next_command_for, Command};
+use crate::state::{next_command_for, Command, State};
 use std::fs;
 
 const OWNED_HEADINGS: &[&str] = &[
@@ -27,17 +27,17 @@ fn next_action_text(record: &ExperimentRecord) -> String {
         Some(Command::Close) => "Record closure.".into(),
         Some(Command::ReviewClosure) => "Review closure.".into(),
         Some(Command::Gate) => "Run hypothesis gate.".into(),
+        None if record.state == State::Abandoned => format!(
+            "Experiment abandoned: {}\n\nNo conclusion was reached. Propose a new hypothesis with `evidence-loop new`.",
+            record.abandon_reason.as_deref().unwrap_or("no reason recorded")
+        ),
         None => "Experiment complete. Propose a new hypothesis with `evidence-loop new`.".into(),
     }
 }
 
 fn reviewed_by_line(reviewer: &Option<String>, review_kind: &Option<ReviewKind>) -> Option<String> {
     let reviewer = reviewer.as_ref()?;
-    let kind = match review_kind {
-        Some(ReviewKind::SelfReviewed) => "SELF-REVIEWED -- no independent reviewer available",
-        _ => "INDEPENDENT",
-    };
-    Some(format!("{kind} -- {reviewer}"))
+    Some(format!("{} -- {reviewer}", ReviewKind::describe(*review_kind)))
 }
 
 fn render_owned(record: &ExperimentRecord) -> String {

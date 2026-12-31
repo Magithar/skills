@@ -100,7 +100,7 @@ fn full_h1_lifecycle() {
     assert!(ok, "result failed: {err}");
     assert!(out.contains("RESULT_RECORDED"));
 
-    let (ok, out, err) = run(root, &["review-result", "E001", "--reviewer", "reviewer@example.com"]);
+    let (ok, out, err) = run(root, &["review-result", "E001", "--reviewer", "reviewer@example.com", "--independent"]);
     assert!(ok, "review-result failed: {err}");
     assert!(out.contains("RESULT_REVIEWED"));
 
@@ -132,7 +132,7 @@ fn full_h1_lifecycle() {
     assert!(ok, "close failed: {err}");
     assert!(out.contains("CLOSURE_RECORDED"));
 
-    let (ok, out, err) = run(root, &["review-closure", "E001", "--reviewer", "reviewer@example.com"]);
+    let (ok, out, err) = run(root, &["review-closure", "E001", "--reviewer", "reviewer@example.com", "--independent"]);
     assert!(ok, "review-closure failed: {err}");
     assert!(out.contains("CLOSURE_REVIEWED"));
 
@@ -207,7 +207,7 @@ fn artifact_hash_immutability_blocks_commit_after_edit() {
             "--interpretation", "ok",
         ],
     );
-    run(root, &["review-result", "E001", "--reviewer", "r"]);
+    run(root, &["review-result", "E001", "--reviewer", "r", "--independent"]);
 
     // Someone edits the artifact after review but before commit.
     fs::write(&path, b"[1,2,3,4]").unwrap();
@@ -254,7 +254,7 @@ fn self_review_is_recorded_distinctly_from_independent_review() {
     let board = fs::read_to_string(root.join("BOARD.md")).unwrap();
     assert!(board.contains("SELF-REVIEWED"), "board should surface self-review distinctly:\n{board}");
 
-    // Without --self, the same command records an independent review.
+    // With --independent, the same command records an independent review.
     run(root, &["commit-artifact", "E001"]);
     run(
         root,
@@ -266,7 +266,7 @@ fn self_review_is_recorded_distinctly_from_independent_review() {
             "--remaining-questions", "z",
         ],
     );
-    let (ok, out, err) = run(root, &["review-closure", "E001", "--reviewer", "someone-else@example.com"]);
+    let (ok, out, err) = run(root, &["review-closure", "E001", "--reviewer", "someone-else@example.com", "--independent"]);
     assert!(ok, "review-closure failed: {err}");
     assert!(out.contains("CLOSURE_REVIEWED"));
 
@@ -306,7 +306,7 @@ fn review_notes_get_their_own_section_not_appended_to_prose() {
             "--interpretation", "interp-marker",
         ],
     );
-    run(root, &["review-result", "E001", "--reviewer", "r", "--notes", "NOTES-MARKER"]);
+    run(root, &["review-result", "E001", "--reviewer", "r", "--independent", "--notes", "NOTES-MARKER"]);
 
     let (ok, out, err) = run(root, &["status", "--json"]);
     assert!(ok, "status failed: {err}");
@@ -355,7 +355,7 @@ fn verify_accepts_a_directory_as_an_evidence_bundle() {
             "--interpretation", "ok",
         ],
     );
-    run(root, &["review-result", "E001", "--reviewer", "r"]);
+    run(root, &["review-result", "E001", "--reviewer", "r", "--independent"]);
 
     let (ok, out, err) = run(root, &["commit-artifact", "E001"]);
     assert!(ok, "commit-artifact on a bundle failed: {err}");
@@ -385,7 +385,7 @@ fn verify_accepts_a_directory_as_an_evidence_bundle() {
             "--interpretation", "ok",
         ],
     );
-    run(root2, &["review-result", "E001", "--reviewer", "r"]);
+    run(root2, &["review-result", "E001", "--reviewer", "r", "--independent"]);
     fs::write(bundle2.join("a.txt"), b"tampered").unwrap();
     let (ok, _, err) = run(root2, &["commit-artifact", "E001"]);
     assert!(!ok, "commit-artifact should reject a tampered bundle file");
@@ -416,7 +416,7 @@ fn commit_artifact_local_does_not_touch_git_history() {
             "--interpretation", "ok",
         ],
     );
-    run(root, &["review-result", "E001", "--reviewer", "r"]);
+    run(root, &["review-result", "E001", "--reviewer", "r", "--independent"]);
 
     let before = Command::new("git").current_dir(root).args(["rev-parse", "HEAD"]).output().unwrap();
     let before = String::from_utf8_lossy(&before.stdout).trim().to_string();
@@ -447,4 +447,307 @@ fn commit_artifact_local_does_not_touch_git_history() {
         ],
     );
     assert!(ok, "close after --local commit failed: {err}");
+}
+
+const RESULT_OK: &[&str] = &[
+    "result", "E001",
+    "--classification", "CONCLUSIVE",
+    "--mechanism", "EXERCISED",
+    "--hypothesis-status", "SUPPORTED",
+    "--observation", "p95 fell from 210ms to 90ms",
+    "--interpretation", "the cache is what changed",
+];
+
+/// `args` with the value after `flag` replaced.
+fn with<'a>(args: &[&'a str], flag: &str, value: &'a str) -> Vec<&'a str> {
+    let mut args = args.to_vec();
+    let i = args.iter().position(|a| *a == flag).unwrap();
+    args[i + 1] = value;
+    args
+}
+
+fn ok(dir: &Path, args: &[&str]) -> String {
+    let (ok, out, err) = run(dir, args);
+    assert!(ok, "{args:?} should succeed, got: {err}");
+    out
+}
+
+fn refused(dir: &Path, args: &[&str]) -> String {
+    let before = snapshot(dir);
+    let (ok, out, err) = run(dir, args);
+    assert!(!ok, "{args:?} should be refused, got: {out}");
+    assert_eq!(before, snapshot(dir), "a refused command must not change any record");
+    err
+}
+
+fn snapshot(dir: &Path) -> Vec<(std::path::PathBuf, String)> {
+    let mut files = vec![dir.join("BOARD.md"), dir.join(".evidence-loop/current")];
+    if let Ok(entries) = fs::read_dir(dir.join(".evidence-loop/experiments")) {
+        files.extend(entries.map(|e| e.unwrap().path()));
+    }
+    files.sort();
+    files.into_iter().map(|p| (p.clone(), fs::read_to_string(p).unwrap_or_default())).collect()
+}
+
+/// A project with E001 open and one real artifact verified.
+fn verified_project() -> tempfile::TempDir {
+    let dir = setup_project();
+    fs::write(dir.path().join("raw.json"), b"[1,2,3]").unwrap();
+    ok(dir.path(), &["init"]);
+    ok(dir.path(), &["new", "caching makes the API faster"]);
+    ok(dir.path(), &["verify", "E001", "raw.json"]);
+    dir
+}
+
+const CLOSE_OK: &[&str] = &[
+    "close", "E001",
+    "--status", "CONFIRMED",
+    "--established", "x",
+    "--not-established", "y",
+    "--remaining-questions", "z",
+];
+
+fn walk_to_gate(root: &Path) {
+    ok(root, RESULT_OK);
+    ok(root, &["review-result", "E001", "--reviewer", "r", "--independent"]);
+    ok(root, &["commit-artifact", "E001"]);
+    ok(root, CLOSE_OK);
+    ok(root, &["review-closure", "E001", "--reviewer", "r", "--self"]);
+}
+
+#[test]
+fn verify_refuses_empty_evidence() {
+    let dir = setup_project();
+    let root = dir.path();
+    ok(root, &["init"]);
+    ok(root, &["new", "H"]);
+
+    fs::write(root.join("empty.txt"), b"").unwrap();
+    fs::write(root.join("blank.txt"), b" \n\t\n").unwrap();
+    fs::create_dir(root.join("bundle")).unwrap();
+    for path in ["empty.txt", "blank.txt", "bundle"] {
+        let err = refused(root, &["verify", "E001", path]);
+        assert!(err.contains("artifact is empty"), "{path}: {err}");
+    }
+    fs::write(root.join("bundle/stderr.log"), b"").unwrap();
+    refused(root, &["verify", "E001", "bundle"]);
+
+    // An empty log next to real output is legitimate evidence.
+    fs::write(root.join("bundle/stdout.log"), b"200 OK").unwrap();
+    ok(root, &["verify", "E001", "bundle"]);
+}
+
+#[test]
+fn blank_text_and_unnamed_reviewers_are_refused() {
+    let dir = setup_project();
+    ok(dir.path(), &["init"]);
+    assert!(refused(dir.path(), &["new", " "]).contains("must not be blank"));
+
+    let dir = verified_project();
+    let root = dir.path();
+    for flag in ["--observation", "--interpretation"] {
+        assert!(refused(root, &with(RESULT_OK, flag, "  ")).contains("must not be blank"));
+    }
+    ok(root, RESULT_OK);
+    assert!(refused(root, &["review-result", "E001", "--reviewer", "", "--independent"]).contains("must not be blank"));
+    ok(root, &["review-result", "E001", "--reviewer", "r", "--independent"]);
+    ok(root, &["commit-artifact", "E001"]);
+    for flag in ["--established", "--not-established", "--remaining-questions"] {
+        assert!(refused(root, &with(CLOSE_OK, flag, "")).contains("must not be blank"));
+    }
+    ok(root, CLOSE_OK);
+    refused(root, &["review-closure", "E001", "--reviewer", " ", "--self"]);
+}
+
+#[test]
+fn a_mechanism_that_never_ran_cannot_support_a_hypothesis() {
+    let dir = verified_project();
+    let root = dir.path();
+    let args = with(RESULT_OK, "--mechanism", "UNEXERCISED");
+    assert!(refused(root, &args).contains("requires hypothesis_status UNTESTED"));
+
+    // The degenerate override does not reach this rule.
+    let mut args = with(&args, "--classification", "DEGENERATE");
+    args.extend(["--override-flag", "--override-reason", "because"]);
+    assert!(refused(root, &args).contains("requires hypothesis_status UNTESTED"));
+}
+
+#[test]
+fn closure_cannot_contradict_the_result() {
+    let dir = verified_project();
+    let root = dir.path();
+    ok(root, RESULT_OK);
+    ok(root, &["review-result", "E001", "--reviewer", "r", "--independent"]);
+    ok(root, &["commit-artifact", "E001"]);
+
+    let err = refused(root, &with(CLOSE_OK, "--status", "REFUTED"));
+    assert!(err.contains("contradicts the recorded result"), "{err}");
+    assert!(err.contains("CONFIRMED, INCONCLUSIVE"), "should list what is allowed: {err}");
+    ok(root, &with(CLOSE_OK, "--status", "INCONCLUSIVE"));
+}
+
+/// Records written by an older version never met today's rules. The gate has
+/// to catch them itself instead of printing YES because the state got there.
+#[test]
+fn gate_rechecks_records_it_did_not_validate() {
+    let dir = verified_project();
+    let root = dir.path();
+    walk_to_gate(root);
+
+    let path = root.join(".evidence-loop/experiments/E001.yml");
+    let good = fs::read_to_string(&path).unwrap();
+    for (from, to, expected) in [
+        ("mechanism: EXERCISED", "mechanism: UNEXERCISED", "requires hypothesis_status UNTESTED"),
+        ("observation: p95 fell from 210ms to 90ms", "observation: ''", "blank observation"),
+        ("status: CONFIRMED", "status: REFUTED", "contradicts the recorded result"),
+        ("reviewer: r", "reviewer: ''", "no named reviewer"),
+    ] {
+        assert!(good.contains(from), "fixture drifted: {from}");
+        fs::write(&path, good.replace(from, to)).unwrap();
+        let err = refused(root, &["gate", "E001"]);
+        assert!(err.contains(expected), "{to}: {err}");
+        assert!(err.contains("evidence-loop abandon E001"), "must offer a way out: {err}");
+    }
+
+    fs::write(&path, &good).unwrap();
+    fs::write(root.join("raw.json"), b"").unwrap();
+    assert!(refused(root, &["gate", "E001"]).contains("raw artifact is empty"));
+
+    fs::write(root.join("raw.json"), b"[1,2,3]").unwrap();
+    ok(root, &["gate", "E001"]);
+}
+
+#[test]
+fn a_review_must_say_which_kind_it_is() {
+    let dir = verified_project();
+    let root = dir.path();
+    ok(root, RESULT_OK);
+    let err = refused(root, &["review-result", "E001", "--reviewer", "r"]);
+    assert!(err.contains("--independent") && err.contains("--self"), "{err}");
+    refused(root, &["review-result", "E001", "--reviewer", "r", "--independent", "--self"]);
+
+    ok(root, &["review-result", "E001", "--reviewer", "r", "--independent"]);
+    ok(root, &["commit-artifact", "E001"]);
+    ok(root, CLOSE_OK);
+    refused(root, &["review-closure", "E001", "--reviewer", "r"]);
+    ok(root, &["review-closure", "E001", "--reviewer", "r", "--self"]);
+
+    // Independence is shown as a claim, on the board and at the gate.
+    let gate = ok(root, &["gate", "E001"]);
+    let board = fs::read_to_string(root.join("BOARD.md")).unwrap();
+    for text in [&gate, &board] {
+        assert!(text.contains("INDEPENDENT (claimed, not checked by evidence-loop)"), "{text}");
+        assert!(text.contains("SELF-REVIEWED"), "{text}");
+    }
+}
+
+#[test]
+fn new_is_refused_while_an_experiment_is_open() {
+    let dir = verified_project();
+    let root = dir.path();
+    let err = refused(root, &["new", "something shinier"]);
+    assert!(err.contains("E001 (RAW_VERIFIED): caching makes the API faster"), "{err}");
+    assert!(err.contains("evidence-loop next E001") && err.contains("evidence-loop abandon E001"), "{err}");
+
+    walk_to_gate(root);
+    refused(root, &["new", "still one step short"]);
+    ok(root, &["gate", "E001"]);
+    assert!(ok(root, &["new", "next question"]).contains("E002"));
+}
+
+#[test]
+fn abandon_sets_an_experiment_aside_on_the_record() {
+    let dir = verified_project();
+    let root = dir.path();
+    refused(root, &["abandon", "E001"]);
+    refused(root, &["abandon", "E001", "--reason", " "]);
+    ok(root, &["abandon", "E001", "--reason", "staging was down"]);
+
+    let board = fs::read_to_string(root.join("BOARD.md")).unwrap();
+    assert!(board.contains("Experiment abandoned: staging was down"), "{board}");
+    assert!(board.contains("RAW_VERIFIED -> ABANDONED (`abandon`)"), "{board}");
+    let next: serde_json::Value = serde_json::from_str(&ok(root, &["next", "--json"])).unwrap();
+    assert_eq!(next["state"], "ABANDONED");
+    assert!(next["next_command"].is_null() && next["command_line"].is_null());
+
+    // Terminal: no way back in, no way to the gate.
+    refused(root, RESULT_OK);
+    refused(root, &["gate", "E001"]);
+    refused(root, &["abandon", "E001", "--reason", "again"]);
+    assert!(ok(root, &["new", "try again"]).contains("E002"));
+}
+
+/// Older versions let several experiments pile up. All of them are named,
+/// and clearing an old one leaves the board on the current one.
+#[test]
+fn leftover_open_experiments_are_all_reported() {
+    let dir = verified_project();
+    let root = dir.path();
+    let experiments = root.join(".evidence-loop/experiments");
+    let e1 = fs::read_to_string(experiments.join("E001.yml")).unwrap();
+    fs::write(experiments.join("E002.yml"), e1.replace("id: E001", "id: E002")).unwrap();
+
+    let err = refused(root, &["new", "H"]);
+    assert!(err.contains("E001 (") && err.contains("E002 ("), "{err}");
+
+    let board = fs::read_to_string(root.join("BOARD.md")).unwrap();
+    ok(root, &["abandon", "E002", "--reason", "leftover"]);
+    assert_eq!(board, fs::read_to_string(root.join("BOARD.md")).unwrap());
+    let err = refused(root, &["new", "H"]);
+    assert!(!err.contains("E002"), "{err}");
+}
+
+#[test]
+fn errors_and_help_say_what_would_work() {
+    let dir = verified_project();
+    let root = dir.path();
+    let help = ok(root, &["result", "--help"]);
+    for value in ["DEGENERATE", "UNEXERCISED", "UNTESTED"] {
+        assert!(help.contains(value), "help should list {value}:\n{help}");
+    }
+    assert!(ok(root, &["close", "--help"]).contains("INCONCLUSIVE"));
+    let err = refused(root, &with(RESULT_OK, "--classification", "great"));
+    assert!(err.contains("CONCLUSIVE, INCONCLUSIVE, DEGENERATE"), "{err}");
+
+    // Follow the override error to the letter: the flags it names must work.
+    let mut args = with(RESULT_OK, "--classification", "DEGENERATE");
+    let err = refused(root, &args);
+    assert!(err.contains("--override-flag plus --override-reason"), "{err}");
+    args.extend(["--override-flag", "--override-reason", "checked by hand"]);
+    // Values stay case-insensitive, as before.
+    ok(root, &with(&args, "--mechanism", "exercised"));
+}
+
+/// Walks the whole lifecycle by running exactly what `next` prints, with
+/// only the placeholders filled in.
+#[test]
+fn next_prints_a_command_that_runs() {
+    let dir = setup_project();
+    let root = dir.path();
+    fs::write(root.join("raw.json"), b"[1]").unwrap();
+    ok(root, &["init"]);
+    ok(root, &["new", "H"]);
+
+    for _ in 0..7 {
+        let next: serde_json::Value = serde_json::from_str(&ok(root, &["next", "--json"])).unwrap();
+        let line = next["command_line"].as_str().unwrap().to_string();
+        assert!(ok(root, &["next"]).contains(&line), "text and JSON output must agree");
+        let mut args = Vec::new();
+        let mut rest = line.strip_prefix("evidence-loop ").unwrap();
+        while !rest.is_empty() {
+            let (word, tail) = match rest.strip_prefix('"') {
+                Some(quoted) => quoted.split_once('"').unwrap(),
+                None => rest.split_once(' ').unwrap_or((rest, "")),
+            };
+            args.push(match word {
+                "<path-to-raw-evidence>" => "raw.json",
+                // Of a choice, take the first; anything else is free text.
+                w if w.starts_with('<') && w.contains('|') => w[1..].split('|').next().unwrap(),
+                w => w,
+            });
+            rest = tail.trim_start();
+        }
+        ok(root, &args);
+    }
+    assert!(ok(root, &["next"]).contains("HYPOTHESIS_GATE"));
 }

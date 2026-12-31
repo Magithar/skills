@@ -17,6 +17,7 @@ transition is a single named command.
 | `CLOSURE_RECORDED` | Experiment closure has been written. |
 | `CLOSURE_REVIEWED` | Closure has been reviewed. |
 | `HYPOTHESIS_GATE` | Evidence is now allowed to influence the next hypothesis. |
+| `ABANDONED` | Set aside before the gate, with a reason. Terminal; no conclusion was reached. |
 | `TERMINATED` | The evidence loop for this experiment is complete. |
 
 `HYPOTHESIS_GATE` is a terminal state for the experiment itself. A new
@@ -35,7 +36,14 @@ ARTIFACT_COMMITTED --close-->            CLOSURE_RECORDED
 CLOSURE_RECORDED  --review-closure-->    CLOSURE_REVIEWED
 CLOSURE_REVIEWED  --gate-->              HYPOTHESIS_GATE
 HYPOTHESIS_GATE   --terminate-->         TERMINATED
+
+any state before HYPOTHESIS_GATE  --abandon-->  ABANDONED
 ```
+
+`new` is refused while any experiment is in neither `HYPOTHESIS_GATE` nor
+`ABANDONED`. `abandon` is the way out of an experiment that cannot be
+finished, including one the gate refuses, since recorded steps are never
+rewritten.
 
 Every other `(state, command)` pair is illegal and the CLI rejects it with a
 non-zero exit and an explanation of what state the experiment is actually in.
@@ -50,9 +58,9 @@ command explicitly.
 1. **Evidence invariant** — a result cannot be recorded before its raw
    artifact is verified; a closure cannot be recorded before its result is
    reviewed. Interpretation cannot outrun verification.
-2. **Mechanism invariant** — `mechanism: UNEXERCISED` never implies
-   `hypothesis_status: REFUTED`. The validator rejects that combination
-   outright (see `board-format.md`).
+2. **Mechanism invariant** — `mechanism: UNEXERCISED` requires
+   `hypothesis_status: UNTESTED`. The validator rejects `SUPPORTED` and
+   `REFUTED` outright (see `board-format.md`).
 3. **Transition invariant** — states cannot be skipped. `RESULT_RECORDED ->
    CLOSURE_RECORDED` is illegal even if the caller believes the intermediate
    steps are unnecessary.
@@ -62,7 +70,9 @@ command explicitly.
    not a silent update.
 5. **Hypothesis gate invariant** — `gate` only succeeds when raw is verified,
    the result is reviewed, the artifact is committed, and the closure is
-   reviewed. There is no path to `HYPOTHESIS_GATE` that skips review.
+   reviewed. It rechecks the recorded content against the validation rules,
+   so a record from an older version or a hand edit is caught here. There is
+   no path to `HYPOTHESIS_GATE` that skips review.
 
 ## Rejected transition example
 

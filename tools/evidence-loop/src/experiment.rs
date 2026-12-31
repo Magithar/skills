@@ -4,31 +4,35 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[value(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Classification {
     Conclusive,
     Inconclusive,
     Degenerate,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[value(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Mechanism {
     Exercised,
     Unexercised,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[value(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum HypothesisStatus {
     Supported,
     Refuted,
     Untested,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[value(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ClosureStatus {
     Confirmed,
     Refuted,
@@ -37,7 +41,8 @@ pub enum ClosureStatus {
 
 /// Whether a review was done by someone other than the person who recorded
 /// what's being reviewed, or by the same party because no independent
-/// reviewer was available. Self-review does not block a transition -- it
+/// reviewer was available. `Independent` is what the caller claimed; the
+/// tool has no way to check it, so it is always displayed as a claim. Self-review does not block a transition -- it
 /// exists so that limitation stays visible on the board and in the sidecar
 /// instead of being indistinguishable from a real independent check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,15 +65,6 @@ macro_rules! screaming_display {
                 write!(f, "{}", self.as_str())
             }
         }
-        impl std::str::FromStr for $t {
-            type Err = anyhow::Error;
-            fn from_str(s: &str) -> Result<Self, Self::Err> {
-                match s.to_ascii_uppercase().as_str() {
-                    $($s => Ok(Self::$variant),)+
-                    other => anyhow::bail!("invalid value {other:?} for {}", stringify!($t)),
-                }
-            }
-        }
     };
 }
 
@@ -77,6 +73,17 @@ screaming_display!(Mechanism, Exercised => "EXERCISED", Unexercised => "UNEXERCI
 screaming_display!(HypothesisStatus, Supported => "SUPPORTED", Refuted => "REFUTED", Untested => "UNTESTED");
 screaming_display!(ClosureStatus, Confirmed => "CONFIRMED", Refuted => "REFUTED", Inconclusive => "INCONCLUSIVE");
 screaming_display!(ReviewKind, Independent => "INDEPENDENT", SelfReviewed => "SELF");
+
+impl ReviewKind {
+    /// How a review is described to a reader, on the board and at the gate.
+    pub fn describe(kind: Option<Self>) -> &'static str {
+        match kind {
+            Some(Self::Independent) => "INDEPENDENT (claimed, not checked by evidence-loop)",
+            Some(Self::SelfReviewed) => "SELF-REVIEWED -- no independent reviewer available",
+            None => "UNSPECIFIED",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RawInfo {
@@ -160,6 +167,9 @@ pub struct ExperimentRecord {
     pub artifact: Option<ArtifactInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closure: Option<ClosureInfo>,
+    /// Why this experiment was set aside; present only when ABANDONED.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub abandon_reason: Option<String>,
     #[serde(default)]
     pub history: Vec<TransitionRecord>,
 }
@@ -175,17 +185,25 @@ impl ExperimentRecord {
             result: None,
             artifact: None,
             closure: None,
+            abandon_reason: None,
             history: Vec::new(),
         }
     }
 
     pub fn record_transition(&mut self, command: crate::state::Command) {
-        let from = self.state;
-        let to = command.produces();
+        self.push_transition(command.produces(), command.name());
+    }
+
+    pub fn abandon(&mut self, reason: String) {
+        self.push_transition(State::Abandoned, "abandon");
+        self.abandon_reason = Some(reason);
+    }
+
+    fn push_transition(&mut self, to: State, command: &str) {
         self.history.push(TransitionRecord {
-            from,
+            from: self.state,
             to,
-            command: command.name().to_string(),
+            command: command.to_string(),
             at: Utc::now(),
         });
         self.state = to;

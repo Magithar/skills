@@ -27,25 +27,29 @@ precondition already holds.
 ## Procedure
 
 1. Run `evidence-loop next --json` (or `evidence-loop status --json` if you don't know the current
-   experiment). This returns the current experiment, its state, and the one command that is legal next,
-   along with `required_facts` (what you must establish before running it) and `forbidden` (what not to
+   experiment). This returns the current experiment, its state, and the one command that is legal next
+   (`command_line` is that command with `<placeholders>` for what you must supply), along with `required_facts` (what you must establish before running it) and `forbidden` (what not to
    do while running it).
-2. If `next_command` is `null`, the experiment is at `HYPOTHESIS_GATE` — its evidence is fully closed out
-   and reviewed. A new hypothesis is a new experiment (`evidence-loop new "<hypothesis>"`), not a
+2. If `next_command` is `null`, check `state`. `HYPOTHESIS_GATE` means its evidence is fully closed out
+   and reviewed; `ABANDONED` means it was set aside and concluded nothing. A new hypothesis is a new experiment (`evidence-loop new "<hypothesis>"`), not a
    transition of this one. Stop and report the gate's decision; do not silently start a new experiment
-   unless asked to.
+   unless asked to. `new` is refused while any experiment is still open.
 3. Otherwise, perform exactly the action `next_command` names, satisfying every item in
    `required_facts`, and run the corresponding `evidence-loop` command yourself:
 
    | Command | What it does |
    |---|---|
-   | `verify <id> <path>` | Mechanically checks a raw artifact (hash, structure, git baseline). `path` may be a single file or a directory of related files (an evidence bundle) — the whole set is hashed together. Never call this before the artifact actually exists. |
-   | `result <id> --classification --mechanism --hypothesis-status --observation --interpretation` | Records a result from verified evidence. `classification` is `CONCLUSIVE`/`INCONCLUSIVE`/`DEGENERATE`; `mechanism` is `EXERCISED`/`UNEXERCISED`; `hypothesis-status` is `SUPPORTED`/`REFUTED`/`UNTESTED`. |
-   | `review-result <id> --reviewer <name> [--self]` | Records that the result was reviewed. Get an independent review first — see "Independent review by subagent" below. Pass `--self` only when no subagent capability is available and you are reviewing your own recorded result. |
+   | `verify <id> <path>` | Mechanically checks a raw artifact (hash, structure, git baseline). `path` may be a single file or a directory of related files (an evidence bundle) — the whole set is hashed together. Never call this before the artifact actually exists. Empty evidence is refused. |
+   | `result <id> --classification --mechanism --hypothesis-status --observation --interpretation` | Records a result from verified evidence. `classification` is `CONCLUSIVE`/`INCONCLUSIVE`/`DEGENERATE`; `mechanism` is `EXERCISED`/`UNEXERCISED`; `hypothesis-status` is `SUPPORTED`/`REFUTED`/`UNTESTED`, and only `UNTESTED` when the mechanism is `UNEXERCISED`. |
+   | `review-result <id> --reviewer <name> --independent\|--self` | Records that the result was reviewed. One of the two flags is required. Get an independent review first — see "Independent review by subagent" below. Pass `--self` only when no subagent capability is available and you are reviewing your own recorded result. |
    | `commit-artifact <id> [--local]` | Commits the raw artifact (or bundle) to git, separately from interpretation. Fails if it changed since verification — that means it's new evidence, not this one. Pass `--local` to pin the artifact's hash for integrity without writing it into the subject repository's git history — use when the raw evidence itself (command output, environment detail, etc.) shouldn't become part of that repo's public/shared history. |
-   | `close <id> --status --established --not-established --remaining-questions` | Records closure. `status` is `CONFIRMED`/`REFUTED`/`INCONCLUSIVE`; it should follow the recorded result the same way `hypothesis_status` does — `SUPPORTED`/`CONCLUSIVE` results close `CONFIRMED`, `REFUTED` results close `REFUTED`, and `DEGENERATE`/`UNTESTED` or otherwise inconclusive results close `INCONCLUSIVE`. |
-   | `review-closure <id> --reviewer <name> [--self]` | Records that closure was reviewed. Same independent-review procedure and `--self` rule as `review-result`. |
-   | `gate <id>` | Confirms every prior gate condition and opens the hypothesis gate. Only this command may end an experiment's evidence loop. |
+   | `close <id> --status --established --not-established --remaining-questions` | Records closure. `status` is `CONFIRMED`/`REFUTED`/`INCONCLUSIVE` and must follow the recorded result: `SUPPORTED` closes `CONFIRMED`, `REFUTED` closes `REFUTED`, and `UNTESTED` or `INCONCLUSIVE` results close `INCONCLUSIVE`. Closing `INCONCLUSIVE` is always allowed; any other mismatch is refused. |
+   | `review-closure <id> --reviewer <name> --independent\|--self` | Records that closure was reviewed. Same independent-review procedure and flag rule as `review-result`. |
+   | `gate <id>` | Rechecks everything recorded and opens the hypothesis gate. Only this command may conclude an experiment. |
+
+   Outside that sequence, `abandon <id> --reason "<why>"` sets an unfinished experiment aside without a
+   conclusion. It cannot be undone, so run it only when the user asks for it or agrees to it — never to
+   get past a rejection or to clear the way for `new`.
 
 4. If the CLI rejects the command (illegal transition, or a semantic validation error), that rejection is
    the correct behavior — do not retry with different flags to force it through, and do not hand-edit
@@ -88,8 +92,8 @@ Procedure, when `next_command` is `review-result` or `review-closure`:
    re-assemble the stripped record for a second pass. Only record the review once the reviewer's
    substantive points are addressed.
 
-4. **Record it as a real review**: `review-result <id> --reviewer "independent-subagent"` (no
-   `--self`). Put the reviewer's actual findings in the board's review notes.
+4. **Record it as a real review**: `review-result <id> --reviewer "independent-subagent"
+   --independent`. The board shows independence as claimed, since the CLI cannot check it. Put the reviewer's actual findings in the board's review notes.
 
 5. **Fall back to `--self`** only when no subagent capability is available in the current environment.
    Never label a `--self` review as independent.
@@ -100,9 +104,9 @@ original self-review missed while correctly confirming the parts that were sound
 
 ## Rules you must never route around
 
-- **Never treat an `UNEXERCISED` mechanism as a refutation.** The CLI rejects
-  `--mechanism UNEXERCISED --hypothesis-status REFUTED` outright; that rejection is protecting a real
-  invariant, not a bug to work around.
+- **Never treat an `UNEXERCISED` mechanism as a refutation.** Nor as support. With
+  `--mechanism UNEXERCISED` the CLI accepts only `--hypothesis-status UNTESTED`, and no override changes
+  that; the rejection is protecting a real invariant, not a bug to work around.
 - **Never claim a `DEGENERATE` result supports or refutes the hypothesis** without an explicit,
   human-reviewable `--override-flag --override-reason`. If you don't have a genuine reason a degenerate
   run still bears on the hypothesis, the honest result is `--hypothesis-status UNTESTED`.
