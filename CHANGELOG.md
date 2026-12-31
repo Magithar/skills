@@ -15,6 +15,8 @@ separately.
   command (`command_line` in `--json`).
 
 ### Changed
+- **The `evidence-loop` crate is now 0.2.0.** The skill uses flags that crate 0.1.0 does not have, so
+  update both together.
 - **Breaking: `evidence-loop review-result` and `review-closure` require `--independent` or `--self`.**
   Leaving out `--self` used to record an independent review. Independence is now shown as claimed.
 - **Breaking: both reviews also require `--approve` or `--reject "<why>"`.** A reviewer could write
