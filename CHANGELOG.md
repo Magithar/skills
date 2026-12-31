@@ -17,6 +17,9 @@ separately.
 ### Changed
 - **Breaking: `evidence-loop review-result` and `review-closure` require `--independent` or `--self`.**
   Leaving out `--self` used to record an independent review. Independence is now shown as claimed.
+- **Breaking: both reviews also require `--approve` or `--reject "<why>"`.** A reviewer could write
+  "this is wrong" in `--notes` and the experiment still passed. A rejection now sends the result or
+  closure back to be recorded again, `next` says why, and the rejected version stays on the board.
 - **Breaking: `evidence-loop new` is refused while another experiment is open.** The new
   `abandon <id> --reason "<why>"` sets one aside, on the record and without a conclusion.
 - **`skill-land` moved to [Magithar/skill-land](https://github.com/Magithar/skill-land)**, with full history.

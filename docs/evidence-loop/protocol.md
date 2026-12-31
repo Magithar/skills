@@ -28,11 +28,14 @@ window the protocol allows it.
   hypothesis. Its status is `UNTESTED`, with no override.
 - **Transition invariant** — states cannot be skipped; illegal transitions
   are rejected with the actual next legal command.
+- **Review invariant** — a review ends in an approval or a rejection. A
+  rejected result or closure cannot move forward, and stays on record next to
+  the version that replaced it.
 - **Historical evidence invariant** — a committed raw artifact is fixed. A
   changed artifact is new evidence, not a silent edit to old evidence.
 - **Hypothesis gate invariant** — no experiment can justify a new hypothesis
-  until its raw evidence is verified, its result reviewed, its artifact
-  committed, and its closure reviewed. `gate` rechecks the recorded content,
+  until its raw evidence is verified, its result approved in review, its
+  artifact committed, and its closure approved in review. `gate` rechecks the recorded content,
   not just the state, and `new` is refused while any experiment is open.
 - **Agent transition invariant** — one agent invocation performs at most one
   state transition. An agent cannot autonomously walk the entire lifecycle

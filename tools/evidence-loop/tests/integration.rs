@@ -100,7 +100,7 @@ fn full_h1_lifecycle() {
     assert!(ok, "result failed: {err}");
     assert!(out.contains("RESULT_RECORDED"));
 
-    let (ok, out, err) = run(root, &["review-result", "E001", "--reviewer", "reviewer@example.com", "--independent"]);
+    let (ok, out, err) = run(root, &["review-result", "E001", "--reviewer", "reviewer@example.com", "--independent", "--approve"]);
     assert!(ok, "review-result failed: {err}");
     assert!(out.contains("RESULT_REVIEWED"));
 
@@ -132,7 +132,7 @@ fn full_h1_lifecycle() {
     assert!(ok, "close failed: {err}");
     assert!(out.contains("CLOSURE_RECORDED"));
 
-    let (ok, out, err) = run(root, &["review-closure", "E001", "--reviewer", "reviewer@example.com", "--independent"]);
+    let (ok, out, err) = run(root, &["review-closure", "E001", "--reviewer", "reviewer@example.com", "--independent", "--approve"]);
     assert!(ok, "review-closure failed: {err}");
     assert!(out.contains("CLOSURE_REVIEWED"));
 
@@ -207,7 +207,7 @@ fn artifact_hash_immutability_blocks_commit_after_edit() {
             "--interpretation", "ok",
         ],
     );
-    run(root, &["review-result", "E001", "--reviewer", "r", "--independent"]);
+    run(root, &["review-result", "E001", "--reviewer", "r", "--independent", "--approve"]);
 
     // Someone edits the artifact after review but before commit.
     fs::write(&path, b"[1,2,3,4]").unwrap();
@@ -242,7 +242,7 @@ fn self_review_is_recorded_distinctly_from_independent_review() {
         ],
     );
 
-    let (ok, out, err) = run(root, &["review-result", "E001", "--reviewer", "me@example.com", "--self"]);
+    let (ok, out, err) = run(root, &["review-result", "E001", "--reviewer", "me@example.com", "--self", "--approve"]);
     assert!(ok, "review-result --self failed: {err}");
     assert!(out.contains("RESULT_REVIEWED"));
 
@@ -266,7 +266,7 @@ fn self_review_is_recorded_distinctly_from_independent_review() {
             "--remaining-questions", "z",
         ],
     );
-    let (ok, out, err) = run(root, &["review-closure", "E001", "--reviewer", "someone-else@example.com", "--independent"]);
+    let (ok, out, err) = run(root, &["review-closure", "E001", "--reviewer", "someone-else@example.com", "--independent", "--approve"]);
     assert!(ok, "review-closure failed: {err}");
     assert!(out.contains("CLOSURE_REVIEWED"));
 
@@ -306,7 +306,7 @@ fn review_notes_get_their_own_section_not_appended_to_prose() {
             "--interpretation", "interp-marker",
         ],
     );
-    run(root, &["review-result", "E001", "--reviewer", "r", "--independent", "--notes", "NOTES-MARKER"]);
+    run(root, &["review-result", "E001", "--reviewer", "r", "--independent", "--notes", "NOTES-MARKER", "--approve"]);
 
     let (ok, out, err) = run(root, &["status", "--json"]);
     assert!(ok, "status failed: {err}");
@@ -355,7 +355,7 @@ fn verify_accepts_a_directory_as_an_evidence_bundle() {
             "--interpretation", "ok",
         ],
     );
-    run(root, &["review-result", "E001", "--reviewer", "r", "--independent"]);
+    run(root, &["review-result", "E001", "--reviewer", "r", "--independent", "--approve"]);
 
     let (ok, out, err) = run(root, &["commit-artifact", "E001"]);
     assert!(ok, "commit-artifact on a bundle failed: {err}");
@@ -385,7 +385,7 @@ fn verify_accepts_a_directory_as_an_evidence_bundle() {
             "--interpretation", "ok",
         ],
     );
-    run(root2, &["review-result", "E001", "--reviewer", "r", "--independent"]);
+    run(root2, &["review-result", "E001", "--reviewer", "r", "--independent", "--approve"]);
     fs::write(bundle2.join("a.txt"), b"tampered").unwrap();
     let (ok, _, err) = run(root2, &["commit-artifact", "E001"]);
     assert!(!ok, "commit-artifact should reject a tampered bundle file");
@@ -416,7 +416,7 @@ fn commit_artifact_local_does_not_touch_git_history() {
             "--interpretation", "ok",
         ],
     );
-    run(root, &["review-result", "E001", "--reviewer", "r", "--independent"]);
+    run(root, &["review-result", "E001", "--reviewer", "r", "--independent", "--approve"]);
 
     let before = Command::new("git").current_dir(root).args(["rev-parse", "HEAD"]).output().unwrap();
     let before = String::from_utf8_lossy(&before.stdout).trim().to_string();
@@ -509,10 +509,10 @@ const CLOSE_OK: &[&str] = &[
 
 fn walk_to_gate(root: &Path) {
     ok(root, RESULT_OK);
-    ok(root, &["review-result", "E001", "--reviewer", "r", "--independent"]);
+    ok(root, &["review-result", "E001", "--reviewer", "r", "--independent", "--approve"]);
     ok(root, &["commit-artifact", "E001"]);
     ok(root, CLOSE_OK);
-    ok(root, &["review-closure", "E001", "--reviewer", "r", "--self"]);
+    ok(root, &["review-closure", "E001", "--reviewer", "r", "--self", "--approve"]);
 }
 
 #[test]
@@ -549,14 +549,14 @@ fn blank_text_and_unnamed_reviewers_are_refused() {
         assert!(refused(root, &with(RESULT_OK, flag, "  ")).contains("must not be blank"));
     }
     ok(root, RESULT_OK);
-    assert!(refused(root, &["review-result", "E001", "--reviewer", "", "--independent"]).contains("must not be blank"));
-    ok(root, &["review-result", "E001", "--reviewer", "r", "--independent"]);
+    assert!(refused(root, &["review-result", "E001", "--reviewer", "", "--independent", "--approve"]).contains("must not be blank"));
+    ok(root, &["review-result", "E001", "--reviewer", "r", "--independent", "--approve"]);
     ok(root, &["commit-artifact", "E001"]);
     for flag in ["--established", "--not-established", "--remaining-questions"] {
         assert!(refused(root, &with(CLOSE_OK, flag, "")).contains("must not be blank"));
     }
     ok(root, CLOSE_OK);
-    refused(root, &["review-closure", "E001", "--reviewer", " ", "--self"]);
+    refused(root, &["review-closure", "E001", "--reviewer", " ", "--self", "--approve"]);
 }
 
 #[test]
@@ -577,7 +577,7 @@ fn closure_cannot_contradict_the_result() {
     let dir = verified_project();
     let root = dir.path();
     ok(root, RESULT_OK);
-    ok(root, &["review-result", "E001", "--reviewer", "r", "--independent"]);
+    ok(root, &["review-result", "E001", "--reviewer", "r", "--independent", "--approve"]);
     ok(root, &["commit-artifact", "E001"]);
 
     let err = refused(root, &with(CLOSE_OK, "--status", "REFUTED"));
@@ -622,15 +622,15 @@ fn a_review_must_say_which_kind_it_is() {
     let dir = verified_project();
     let root = dir.path();
     ok(root, RESULT_OK);
-    let err = refused(root, &["review-result", "E001", "--reviewer", "r"]);
+    let err = refused(root, &["review-result", "E001", "--reviewer", "r", "--approve"]);
     assert!(err.contains("--independent") && err.contains("--self"), "{err}");
-    refused(root, &["review-result", "E001", "--reviewer", "r", "--independent", "--self"]);
+    refused(root, &["review-result", "E001", "--reviewer", "r", "--independent", "--self", "--approve"]);
 
-    ok(root, &["review-result", "E001", "--reviewer", "r", "--independent"]);
+    ok(root, &["review-result", "E001", "--reviewer", "r", "--independent", "--approve"]);
     ok(root, &["commit-artifact", "E001"]);
     ok(root, CLOSE_OK);
-    refused(root, &["review-closure", "E001", "--reviewer", "r"]);
-    ok(root, &["review-closure", "E001", "--reviewer", "r", "--self"]);
+    refused(root, &["review-closure", "E001", "--reviewer", "r", "--approve"]);
+    ok(root, &["review-closure", "E001", "--reviewer", "r", "--self", "--approve"]);
 
     // Independence is shown as a claim, on the board and at the gate.
     let gate = ok(root, &["gate", "E001"]);
@@ -750,4 +750,82 @@ fn next_prints_a_command_that_runs() {
         ok(root, &args);
     }
     assert!(ok(root, &["next"]).contains("HYPOTHESIS_GATE"));
+}
+
+/// The case that motivated rejection: the evidence says one thing, the
+/// result says the opposite, and the reviewer notices.
+#[test]
+fn a_rejected_result_goes_back_and_stays_on_record() {
+    let dir = verified_project();
+    let root = dir.path();
+    ok(root, &with(RESULT_OK, "--hypothesis-status", "REFUTED"));
+    let why = "p95 fell,\n## so this supports it";
+    let out = ok(root, &["review-result", "E001", "--reviewer", "bob", "--independent", "--reject", why]);
+    assert!(out.contains("rejected -> state RAW_VERIFIED"), "{out}");
+
+    // Whoever picks this up next is told what to fix.
+    let next: serde_json::Value = serde_json::from_str(&ok(root, &["next", "--json"])).unwrap();
+    assert_eq!(next["next_command"], "result");
+    assert_eq!(next["rejected_because"], why);
+    assert!(ok(root, &["next"]).contains("REJECTED IN REVIEW"));
+
+    // A rejected result cannot be carried forward.
+    refused(root, &["commit-artifact", "E001"]);
+
+    walk_to_gate(root);
+    let gate = ok(root, &["gate", "E001"]);
+    assert!(gate.contains("1 result(s), 0 closure(s)"), "{gate}");
+
+    let status: serde_json::Value = serde_json::from_str(&ok(root, &["status", "--json"])).unwrap();
+    assert_eq!(status["result"]["hypothesis_status"], "SUPPORTED");
+    assert_eq!(status["rejected_results"][0]["hypothesis_status"], "REFUTED");
+    assert_eq!(status["rejected_results"][0]["reviewer"], "bob");
+    let board = fs::read_to_string(root.join("BOARD.md")).unwrap();
+    assert!(board.contains("- REFUTED (CONCLUSIVE), rejected by INDEPENDENT"), "{board}");
+    assert!(board.contains("bob: p95 fell, ## so this supports it\n"), "reason must stay on one line: {board}");
+    assert!(board.contains("RESULT_RECORDED -> RAW_VERIFIED (`review-result --reject`)"), "{board}");
+}
+
+#[test]
+fn a_rejected_closure_reopens_only_the_closure() {
+    let dir = verified_project();
+    let root = dir.path();
+    ok(root, RESULT_OK);
+    ok(root, &["review-result", "E001", "--reviewer", "r", "--independent", "--approve"]);
+    ok(root, &["commit-artifact", "E001"]);
+    for why in ["overclaims", "still overclaims"] {
+        ok(root, CLOSE_OK);
+        let out = ok(root, &["review-closure", "E001", "--reviewer", "r", "--self", "--reject", why]);
+        assert!(out.contains("rejected -> state ARTIFACT_COMMITTED"), "{out}");
+        let next: serde_json::Value = serde_json::from_str(&ok(root, &["next", "--json"])).unwrap();
+        assert_eq!(next["next_command"], "close");
+        assert_eq!(next["rejected_because"], why);
+    }
+    ok(root, &with(CLOSE_OK, "--status", "INCONCLUSIVE"));
+    ok(root, &["review-closure", "E001", "--reviewer", "r", "--self", "--approve"]);
+
+    let next: serde_json::Value = serde_json::from_str(&ok(root, &["next", "--json"])).unwrap();
+    assert!(next["rejected_because"].is_null(), "an approval settles earlier rejections");
+    let gate: serde_json::Value = serde_json::from_str(&ok(root, &["gate", "E001", "--json"])).unwrap();
+    assert_eq!(gate["rejected_results"], 0);
+    assert_eq!(gate["rejected_closures"], 2);
+}
+
+#[test]
+fn a_review_must_reach_a_verdict() {
+    let dir = verified_project();
+    let root = dir.path();
+    ok(root, RESULT_OK);
+    let review = ["review-result", "E001", "--reviewer", "r", "--independent"];
+    let err = refused(root, &review);
+    assert!(err.contains("--approve") && err.contains("--reject"), "{err}");
+    refused(root, &[&review[..], &["--notes", "WRONG, reject this"]].concat());
+    refused(root, &[&review[..], &["--approve", "--reject", "why"]].concat());
+    refused(root, &[&review[..], &["--reject"]].concat());
+    refused(root, &[&review[..], &["--reject", " "]].concat());
+
+    ok(root, &[&review[..], &["--approve"]].concat());
+    ok(root, &["commit-artifact", "E001"]);
+    ok(root, CLOSE_OK);
+    refused(root, &["review-closure", "E001", "--reviewer", "r", "--self"]);
 }

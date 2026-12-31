@@ -40,6 +40,22 @@ fn reviewed_by_line(reviewer: &Option<String>, review_kind: &Option<ReviewKind>)
     Some(format!("{} -- {reviewer}", ReviewKind::describe(*review_kind)))
 }
 
+/// Rejected versions as one line each. The sidecar keeps them in full.
+fn rejected_section<'a>(rejected: impl Iterator<Item = (String, &'a Option<String>, &'a Option<ReviewKind>, &'a Option<String>)>) -> String {
+    let lines: Vec<String> = rejected
+        .map(|(what, reviewer, kind, because)| {
+            let by = reviewed_by_line(reviewer, kind).unwrap_or_default();
+            // Kept to one line, so a multi-line reason cannot start a heading.
+            let because = because.as_deref().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+            format!("- {what}, rejected by {by}: {because}\n")
+        })
+        .collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!("\n### Rejected\n\n{}", lines.concat())
+}
+
 fn render_owned(record: &ExperimentRecord) -> String {
     let mut out = String::new();
 
@@ -111,6 +127,9 @@ fn render_owned(record: &ExperimentRecord) -> String {
         }
         None => out.push_str("Pending\n"),
     }
+    out.push_str(&rejected_section(record.rejected_results.iter().map(|r| {
+        (format!("{} ({})", r.hypothesis_status, r.classification), &r.reviewer, &r.review_kind, &r.rejected_because)
+    })));
     out.push('\n');
 
     out.push_str("## Closure\n\n");
@@ -133,6 +152,9 @@ fn render_owned(record: &ExperimentRecord) -> String {
         }
         None => out.push_str("Pending\n"),
     }
+    out.push_str(&rejected_section(
+        record.rejected_closures.iter().map(|c| (c.status.to_string(), &c.reviewer, &c.review_kind, &c.rejected_because)),
+    ));
     out.push('\n');
 
     out.push_str("## History\n\n");

@@ -176,6 +176,28 @@ field and rendered as its own `### Review Notes` section — it is never
 appended into `interpretation` or `remaining_questions`, which stay exactly
 what was recorded at `result`/`close` time.
 
+## Rejected reviews
+
+`review-result` and `review-closure` require `--approve` or
+`--reject "<why>"`. A rejection moves the whole `result` or `closure`,
+reviewer and notes included, to the end of `rejected_results` or
+`rejected_closures`, adds the reason as `rejected_because`, and leaves
+`result` or `closure` absent until it is recorded again:
+
+```yaml
+rejected_results:
+- classification: CONCLUSIVE
+  mechanism: EXERCISED
+  hypothesis_status: REFUTED
+  reviewer: reviewer@example.com
+  review_kind: INDEPENDENT
+  rejected_because: "p95 fell in the artifact; the result says it rose"
+```
+
+`BOARD.md` lists each one under `### Rejected` in its section, and `gate`
+reports how many there were. A result approved on the fourth try should look
+like one.
+
 ## Example rendered `BOARD.md`
 
 ```md

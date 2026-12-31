@@ -116,6 +116,9 @@ pub struct ResultInfo {
     pub review_kind: Option<ReviewKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_notes: Option<String>,
+    /// Why the reviewer rejected this; present only on rejected records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rejected_because: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -143,6 +146,9 @@ pub struct ClosureInfo {
     pub review_kind: Option<ReviewKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_notes: Option<String>,
+    /// Why the reviewer rejected this; present only on rejected records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rejected_because: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -167,6 +173,12 @@ pub struct ExperimentRecord {
     pub artifact: Option<ArtifactInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closure: Option<ClosureInfo>,
+    /// Results and closures a reviewer turned down, oldest first. Kept so a
+    /// later approval never hides that an earlier version was rejected.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rejected_results: Vec<ResultInfo>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rejected_closures: Vec<ClosureInfo>,
     /// Why this experiment was set aside; present only when ABANDONED.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub abandon_reason: Option<String>,
@@ -185,6 +197,8 @@ impl ExperimentRecord {
             result: None,
             artifact: None,
             closure: None,
+            rejected_results: Vec::new(),
+            rejected_closures: Vec::new(),
             abandon_reason: None,
             history: Vec::new(),
         }
@@ -197,6 +211,34 @@ impl ExperimentRecord {
     pub fn abandon(&mut self, reason: String) {
         self.push_transition(State::Abandoned, "abandon");
         self.abandon_reason = Some(reason);
+    }
+
+    /// Move the reviewed result to the rejected pile and reopen `result`.
+    pub fn reject_result(&mut self, because: String) {
+        if let Some(mut result) = self.result.take() {
+            result.rejected_because = Some(because);
+            self.rejected_results.push(result);
+        }
+        self.push_transition(State::RawVerified, "review-result --reject");
+    }
+
+    /// Move the reviewed closure to the rejected pile and reopen `close`.
+    pub fn reject_closure(&mut self, because: String) {
+        if let Some(mut closure) = self.closure.take() {
+            closure.rejected_because = Some(because);
+            self.rejected_closures.push(closure);
+        }
+        self.push_transition(State::ArtifactCommitted, "review-closure --reject");
+    }
+
+    /// The rejection the next command has to answer, if the last review of
+    /// that step was one.
+    pub fn pending_rejection(&self) -> Option<&str> {
+        match self.state {
+            State::RawVerified => self.rejected_results.last()?.rejected_because.as_deref(),
+            State::ArtifactCommitted => self.rejected_closures.last()?.rejected_because.as_deref(),
+            _ => None,
+        }
     }
 
     fn push_transition(&mut self, to: State, command: &str) {

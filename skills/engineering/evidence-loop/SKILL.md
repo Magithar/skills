@@ -28,12 +28,15 @@ precondition already holds.
 
 1. Run `evidence-loop next --json` (or `evidence-loop status --json` if you don't know the current
    experiment). This returns the current experiment, its state, and the one command that is legal next
-   (`command_line` is that command with `<placeholders>` for what you must supply), along with `required_facts` (what you must establish before running it) and `forbidden` (what not to
-   do while running it).
+   (`command_line` is that command with `<placeholders>` for what you must supply), along with
+   `required_facts` (what you must establish before running it) and `forbidden` (what not to do while
+   running it). If `rejected_because` is set, a reviewer turned down the last attempt at this step:
+   answer that objection, and do not record the same thing again.
 2. If `next_command` is `null`, check `state`. `HYPOTHESIS_GATE` means its evidence is fully closed out
-   and reviewed; `ABANDONED` means it was set aside and concluded nothing. A new hypothesis is a new experiment (`evidence-loop new "<hypothesis>"`), not a
-   transition of this one. Stop and report the gate's decision; do not silently start a new experiment
-   unless asked to. `new` is refused while any experiment is still open.
+   and reviewed; `ABANDONED` means it was set aside and concluded nothing. A new
+   hypothesis is a new experiment (`evidence-loop new "<hypothesis>"`), not a transition of this one.
+   Stop and report the gate's decision; do not silently start a new experiment unless asked to. `new` is
+   refused while any experiment is still open.
 3. Otherwise, perform exactly the action `next_command` names, satisfying every item in
    `required_facts`, and run the corresponding `evidence-loop` command yourself:
 
@@ -41,10 +44,10 @@ precondition already holds.
    |---|---|
    | `verify <id> <path>` | Mechanically checks a raw artifact (hash, structure, git baseline). `path` may be a single file or a directory of related files (an evidence bundle) — the whole set is hashed together. Never call this before the artifact actually exists. Empty evidence is refused. |
    | `result <id> --classification --mechanism --hypothesis-status --observation --interpretation` | Records a result from verified evidence. `classification` is `CONCLUSIVE`/`INCONCLUSIVE`/`DEGENERATE`; `mechanism` is `EXERCISED`/`UNEXERCISED`; `hypothesis-status` is `SUPPORTED`/`REFUTED`/`UNTESTED`, and only `UNTESTED` when the mechanism is `UNEXERCISED`. |
-   | `review-result <id> --reviewer <name> --independent\|--self` | Records that the result was reviewed. One of the two flags is required. Get an independent review first — see "Independent review by subagent" below. Pass `--self` only when no subagent capability is available and you are reviewing your own recorded result. |
+   | `review-result <id> --reviewer <name> --independent\|--self --approve\|--reject "<why>"` | Records the review and its verdict. One flag of each pair is required. `--reject` keeps the result on file as rejected and goes back to `result`. Get an independent review first — see "Independent review by subagent" below. Pass `--self` only when no subagent capability is available and you are reviewing your own recorded result. |
    | `commit-artifact <id> [--local]` | Commits the raw artifact (or bundle) to git, separately from interpretation. Fails if it changed since verification — that means it's new evidence, not this one. Pass `--local` to pin the artifact's hash for integrity without writing it into the subject repository's git history — use when the raw evidence itself (command output, environment detail, etc.) shouldn't become part of that repo's public/shared history. |
    | `close <id> --status --established --not-established --remaining-questions` | Records closure. `status` is `CONFIRMED`/`REFUTED`/`INCONCLUSIVE` and must follow the recorded result: `SUPPORTED` closes `CONFIRMED`, `REFUTED` closes `REFUTED`, and `UNTESTED` or `INCONCLUSIVE` results close `INCONCLUSIVE`. Closing `INCONCLUSIVE` is always allowed; any other mismatch is refused. |
-   | `review-closure <id> --reviewer <name> --independent\|--self` | Records that closure was reviewed. Same independent-review procedure and flag rule as `review-result`. |
+   | `review-closure <id> --reviewer <name> --independent\|--self --approve\|--reject "<why>"` | Same for the closure, with the same independent-review procedure and flag rules. `--reject` goes back to `close`; it does not reopen the result. |
    | `gate <id>` | Rechecks everything recorded and opens the hypothesis gate. Only this command may conclude an experiment. |
 
    Outside that sequence, `abandon <id> --reason "<why>"` sets an unfinished experiment aside without a
@@ -86,14 +89,17 @@ Procedure, when `next_command` is `review-result` or `review-closure`:
      that the artifact does not actually show (e.g. "mechanism EXERCISED" when nothing distinguishes a
      live call from a cached or mocked response of the same shape)
    - do not manufacture disagreement; confirm what is sound
+   - end with a verdict: approve, or reject with the reason
 
-3. **Act on what it finds before transitioning.** If it surfaces a substantive gap, fix the record
-   (re-run `result` / `close` if the CLI permits, or fold the caveat into `remaining-questions`) and
-   re-assemble the stripped record for a second pass. Only record the review once the reviewer's
-   substantive points are addressed.
+3. **Record the verdict it gave, not the one you wanted.** If it found a substantive gap, that is
+   `--reject "<its reason>"`. Do not approve with the objection tucked into `--notes`, and do not ask
+   another reviewer in the hope of a different answer. A rejection is a normal transition: record it,
+   report it and stop. The next invocation records a corrected `result` or `close`, which then gets a
+   fresh review of its own. Minor caveats that do not change the verdict belong in `--notes`.
 
-4. **Record it as a real review**: `review-result <id> --reviewer "independent-subagent"
-   --independent`. The board shows independence as claimed, since the CLI cannot check it. Put the reviewer's actual findings in the board's review notes.
+4. **Record it as a real review**: `review-result <id> --reviewer "independent-subagent" --independent`
+   plus the verdict. The board shows independence as claimed, since the CLI cannot check it. Put the
+   reviewer's other findings in `--notes`.
 
 5. **Fall back to `--self`** only when no subagent capability is available in the current environment.
    Never label a `--self` review as independent.
