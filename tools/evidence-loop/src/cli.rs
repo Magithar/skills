@@ -82,13 +82,15 @@ pub enum Commands {
         override_reason: Option<String>,
     },
 
-    /// Record that a result has been reviewed.
+    /// Approve a recorded result, or reject it back to be recorded again.
     ReviewResult {
         experiment: String,
         #[arg(long, value_parser = non_blank)]
         reviewer: String,
         #[command(flatten)]
         kind: ReviewKindArgs,
+        #[command(flatten)]
+        verdict: VerdictArgs,
         #[arg(long)]
         notes: Option<String>,
     },
@@ -116,13 +118,15 @@ pub enum Commands {
         remaining_questions: String,
     },
 
-    /// Record that closure has been reviewed.
+    /// Approve a recorded closure, or reject it back to be recorded again.
     ReviewClosure {
         experiment: String,
         #[arg(long, value_parser = non_blank)]
         reviewer: String,
         #[command(flatten)]
         kind: ReviewKindArgs,
+        #[command(flatten)]
+        verdict: VerdictArgs,
         #[arg(long)]
         notes: Option<String>,
     },
@@ -158,4 +162,18 @@ impl ReviewKindArgs {
             ReviewKind::Independent
         }
     }
+}
+
+/// A review has to reach a verdict. Notes alone never stop a wrong result:
+/// only a rejection does.
+#[derive(Args)]
+#[group(required = true, multiple = false)]
+pub struct VerdictArgs {
+    /// The reviewed record holds up against the evidence.
+    #[arg(long)]
+    pub approve: bool,
+    /// The reviewed record does not hold up, and why. It stays on file as
+    /// rejected, and the step before the review has to be done again.
+    #[arg(long, value_name = "WHY", value_parser = non_blank)]
+    pub reject: Option<String>,
 }

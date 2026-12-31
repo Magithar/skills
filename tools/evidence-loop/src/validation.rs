@@ -172,6 +172,7 @@ mod tests {
                 reviewer: None,
                 review_kind: None,
                 review_notes: None,
+                rejected_because: None,
             };
             for status in [C::Confirmed, C::Refuted, C::Inconclusive] {
                 assert_eq!(

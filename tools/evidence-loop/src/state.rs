@@ -119,6 +119,7 @@ impl Command {
                 "interpretation does not exceed the evidence",
                 "hypothesis status is justified",
                 "reviewer named, and the review declared --independent or --self",
+                "if any point above fails, the verdict is --reject, not --approve with notes",
             ],
             Command::CommitArtifact => &[
                 "result has been reviewed",
@@ -134,6 +135,7 @@ impl Command {
                 "no unsupported inference introduced",
                 "remaining uncertainty stated explicitly",
                 "reviewer named, and the review declared --independent or --self",
+                "if any point above fails, the verdict is --reject, not --approve with notes",
             ],
             Command::Gate => &[
                 "raw verified",

@@ -48,8 +48,8 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             override_flag,
             override_reason,
         ),
-        Commands::ReviewResult { experiment, reviewer, kind, notes } => {
-            cmd_review_result(experiment, reviewer, kind.kind(), notes)
+        Commands::ReviewResult { experiment, reviewer, kind, verdict, notes } => {
+            cmd_review_result(experiment, reviewer, kind.kind(), verdict.reject, notes)
         }
         Commands::CommitArtifact { experiment, local } => cmd_commit_artifact(experiment, local),
         Commands::Close {
@@ -59,8 +59,8 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             not_established,
             remaining_questions,
         } => cmd_close(experiment, status, established, not_established, remaining_questions),
-        Commands::ReviewClosure { experiment, reviewer, kind, notes } => {
-            cmd_review_closure(experiment, reviewer, kind.kind(), notes)
+        Commands::ReviewClosure { experiment, reviewer, kind, verdict, notes } => {
+            cmd_review_closure(experiment, reviewer, kind.kind(), verdict.reject, notes)
         }
         Commands::Gate { experiment, json } => cmd_gate(experiment, json),
     }
@@ -117,7 +117,7 @@ fn command_line(record: &ExperimentRecord, command: StepCommand) -> String {
         StepCommand::Verify => " <path-to-raw-evidence>".to_string(),
         StepCommand::Result => " --classification <CONCLUSIVE|INCONCLUSIVE|DEGENERATE> --mechanism <EXERCISED|UNEXERCISED> --hypothesis-status <SUPPORTED|REFUTED|UNTESTED> --observation \"<what the evidence shows>\" --interpretation \"<what it means>\"".to_string(),
         StepCommand::ReviewResult | StepCommand::ReviewClosure => {
-            " --reviewer \"<name>\" <--independent|--self>".to_string()
+            " --reviewer \"<name>\" <--independent|--self> <--approve|--reject=\"<why>\">".to_string()
         }
         StepCommand::Close => {
             let statuses = record.result.as_ref().map(validation::allowed_closures).unwrap_or(&[]);
@@ -178,6 +178,7 @@ fn cmd_next(json: bool, explicit: Option<String>) -> anyhow::Result<()> {
             "next_command": next.map(|c| c.name()),
             "command_line": next.map(|c| command_line(&record, c)),
             "allowed": next.is_some(),
+            "rejected_because": record.pending_rejection(),
             "required_facts": next.map(|c| c.required_facts()).unwrap_or(&[]),
             "forbidden": next.map(|c| c.forbidden()).unwrap_or(&[]),
         });
@@ -187,6 +188,9 @@ fn cmd_next(json: bool, explicit: Option<String>) -> anyhow::Result<()> {
 
     println!("EXPERIMENT\n{}\n", record.id);
     println!("STATE\n{}\n", record.state);
+    if let Some(because) = record.pending_rejection() {
+        println!("REJECTED IN REVIEW\n{because}\n");
+    }
     match next {
         Some(c) => {
             println!("NEXT ACTION\n{}\n", command_line(&record, c));
@@ -286,6 +290,7 @@ fn cmd_result(
         reviewer: None,
         review_kind: None,
         review_notes: None,
+        rejected_because: None,
     });
     record.record_transition(StepCommand::Result);
     project.save_experiment(&record)?;
@@ -294,7 +299,7 @@ fn cmd_result(
     Ok(())
 }
 
-fn cmd_review_result(experiment: String, reviewer: String, kind: ReviewKind, notes: Option<String>) -> anyhow::Result<()> {
+fn cmd_review_result(experiment: String, reviewer: String, kind: ReviewKind, reject: Option<String>, notes: Option<String>) -> anyhow::Result<()> {
     let project = Project::discover(&std::env::current_dir()?)?;
     let mut record = project.load_experiment(&experiment)?;
     check_transition(&record.id, record.state, StepCommand::ReviewResult)?;
@@ -307,10 +312,14 @@ fn cmd_review_result(experiment: String, reviewer: String, kind: ReviewKind, not
     result.reviewer = Some(reviewer);
     result.review_kind = Some(kind);
     result.review_notes = notes;
-    record.record_transition(StepCommand::ReviewResult);
+    let verdict = if reject.is_some() { "rejected" } else { "approved" };
+    match reject {
+        Some(because) => record.reject_result(because),
+        None => record.record_transition(StepCommand::ReviewResult),
+    }
     project.save_experiment(&record)?;
     board::write_board(&project, &record)?;
-    println!("{} result reviewed -> state {}", record.id, record.state);
+    println!("{} result {verdict} -> state {}", record.id, record.state);
     Ok(())
 }
 
@@ -390,6 +399,7 @@ fn cmd_close(
         reviewer: None,
         review_kind: None,
         review_notes: None,
+        rejected_because: None,
     });
     record.record_transition(StepCommand::Close);
     project.save_experiment(&record)?;
@@ -398,7 +408,7 @@ fn cmd_close(
     Ok(())
 }
 
-fn cmd_review_closure(experiment: String, reviewer: String, kind: ReviewKind, notes: Option<String>) -> anyhow::Result<()> {
+fn cmd_review_closure(experiment: String, reviewer: String, kind: ReviewKind, reject: Option<String>, notes: Option<String>) -> anyhow::Result<()> {
     let project = Project::discover(&std::env::current_dir()?)?;
     let mut record = project.load_experiment(&experiment)?;
     check_transition(&record.id, record.state, StepCommand::ReviewClosure)?;
@@ -411,10 +421,14 @@ fn cmd_review_closure(experiment: String, reviewer: String, kind: ReviewKind, no
     closure.reviewer = Some(reviewer);
     closure.review_kind = Some(kind);
     closure.review_notes = notes;
-    record.record_transition(StepCommand::ReviewClosure);
+    let verdict = if reject.is_some() { "rejected" } else { "approved" };
+    match reject {
+        Some(because) => record.reject_closure(because),
+        None => record.record_transition(StepCommand::ReviewClosure),
+    }
     project.save_experiment(&record)?;
     board::write_board(&project, &record)?;
-    println!("{} closure reviewed -> state {}", record.id, record.state);
+    println!("{} closure {verdict} -> state {}", record.id, record.state);
     Ok(())
 }
 
@@ -456,6 +470,8 @@ fn cmd_gate(experiment: String, json: bool) -> anyhow::Result<()> {
             "artifact_committed": record.artifact.is_some(),
             "closure_reviewed": record.closure.as_ref().and_then(|c| c.reviewed_at).is_some(),
             "closure_review_kind": closure_review_kind.map(|k| k.as_str()),
+            "rejected_results": record.rejected_results.len(),
+            "rejected_closures": record.rejected_closures.len(),
         });
         println!("{}", serde_json::to_string_pretty(&value)?);
         return Ok(());
@@ -466,6 +482,10 @@ fn cmd_gate(experiment: String, json: bool) -> anyhow::Result<()> {
     println!("Result reviewed:       YES -- {}", ReviewKind::describe(result_review_kind));
     println!("Artifact committed:    YES");
     println!("Closure reviewed:      YES -- {}", ReviewKind::describe(closure_review_kind));
+    let (results, closures) = (record.rejected_results.len(), record.rejected_closures.len());
+    if results + closures > 0 {
+        println!("Rejected on the way:   {results} result(s), {closures} closure(s) -- see BOARD.md");
+    }
     if let Some(r) = &record.result {
         println!("\nClassification: {}", r.classification);
         println!("Mechanism exercised: {}", if matches!(r.mechanism, Mechanism::Exercised) { "YES" } else { "NO" });

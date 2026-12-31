@@ -37,13 +37,24 @@ CLOSURE_RECORDED  --review-closure-->    CLOSURE_REVIEWED
 CLOSURE_REVIEWED  --gate-->              HYPOTHESIS_GATE
 HYPOTHESIS_GATE   --terminate-->         TERMINATED
 
+RESULT_RECORDED   --review-result --reject-->   RAW_VERIFIED
+CLOSURE_RECORDED  --review-closure --reject-->  ARTIFACT_COMMITTED
+
 any state before HYPOTHESIS_GATE  --abandon-->  ABANDONED
 ```
 
+A review needs a verdict: `--approve` moves forward, `--reject "<why>"` goes
+back one step. Those are the only backward transitions. The rejected version
+moves to `rejected_results` or `rejected_closures` in the sidecar, so nothing
+is overwritten, and `next` shows the reason until the step is redone. There
+is no limit on rejections. Rejecting a closure does not reopen the result: if
+the result itself turns out to be wrong at that point, close `INCONCLUSIVE`
+or `abandon`.
+
 `new` is refused while any experiment is in neither `HYPOTHESIS_GATE` nor
 `ABANDONED`. `abandon` is the way out of an experiment that cannot be
-finished, including one the gate refuses, since recorded steps are never
-rewritten.
+finished, including one the gate refuses: a reviewed step can no longer be
+redone.
 
 Every other `(state, command)` pair is illegal and the CLI rejects it with a
 non-zero exit and an explanation of what state the experiment is actually in.
@@ -69,8 +80,8 @@ command explicitly.
    that finds a different hash at the recorded path is a validation failure,
    not a silent update.
 5. **Hypothesis gate invariant** — `gate` only succeeds when raw is verified,
-   the result is reviewed, the artifact is committed, and the closure is
-   reviewed. It rechecks the recorded content against the validation rules,
+   the result is approved in review, the artifact is committed, and the
+   closure is approved in review. It rechecks the recorded content against the validation rules,
    so a record from an older version or a hand edit is caught here. There is
    no path to `HYPOTHESIS_GATE` that skips review.
 
